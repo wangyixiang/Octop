@@ -832,6 +832,25 @@ octop_fin_pre_end:
   FunctionEnd
 !macroend
 
+!macro octopStopBundledCollector
+  ${If} ${FileExists} "$INSTDIR\resources\collector\octop-collector.exe"
+    Push $0
+    Push $1
+    StrCpy $0 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    ${IfNot} ${FileExists} "$0"
+      StrCpy $0 "$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+    ${EndIf}
+    ${If} ${FileExists} "$0"
+      System::Call 'Kernel32::SetEnvironmentVariable(t "OCTOP_COLLECTOR_EXE", t "$INSTDIR\resources\collector\octop-collector.exe")'
+      nsExec::Exec `"$0" -NoProfile -NonInteractive -Command "try { $$e = [IO.Path]::GetFullPath([Environment]::GetEnvironmentVariable('OCTOP_COLLECTOR_EXE')); Get-CimInstance Win32_Process | ForEach-Object { if ($$_.ExecutablePath) { try { if ([string]::Equals([IO.Path]::GetFullPath($$_.ExecutablePath), $$e, 'OrdinalIgnoreCase')) { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } } catch {} } } } catch {}"`
+      Pop $1
+      Sleep 500
+    ${EndIf}
+    Pop $1
+    Pop $0
+  ${EndIf}
+!macroend
+
 ; Same rule as DeepSeek Harness customCheckAppRunning: match this install's
 ; executable, not another Octop.exe. An update waits OCTOP_UPDATE_GRACE_SECONDS
 ; for the shell to leave the tray and shows that wait on the progress page.
@@ -882,6 +901,7 @@ octop_run_bad_en:
   MessageBox MB_OK|MB_ICONEXCLAMATION "Could not check whether ${PRODUCT_NAME} is still running. Quit it and try again." /SD IDOK
   Goto octop_run_quit
 octop_run_free:
+  !insertmacro octopStopBundledCollector
   !insertmacro octopDetailsOn
   IntCmp $LANGUAGE 2052 octop_run_log_zh octop_run_log_en octop_run_log_en
 octop_run_log_zh:
@@ -1019,6 +1039,17 @@ octop_rt_ok_done:
   ${AndIf} $keepShortcuts == "false"
     !insertmacro octopWriteDesktopLink
   ${EndIf}
+  IfFileExists "$INSTDIR\resources\collector\octop-collector.exe" 0 octop_col_inst_done
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "OctopCollector" '"$INSTDIR\resources\collector\octop-collector.exe"'
+    IntCmp $LANGUAGE 2052 octop_col_inst_zh octop_col_inst_en octop_col_inst_en
+octop_col_inst_zh:
+    DetailPrint "正在配置并启动 Octop Collector 后台采集服务…"
+    Goto octop_col_inst_exec
+octop_col_inst_en:
+    DetailPrint "Configuring and starting Octop Collector…"
+octop_col_inst_exec:
+    Exec '"$INSTDIR\resources\collector\octop-collector.exe"'
+octop_col_inst_done:
   Goto octop_rt_end
 octop_rt_fail:
 octop_rt_fail_closed:
@@ -1046,6 +1077,10 @@ octop_rt_end:
 !macroend
 
 !macro customUnInstall
+  IfFileExists "$INSTDIR\resources\collector\octop-collector.exe" 0 octop_un_collector_done
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "OctopCollector"
+    !insertmacro octopStopBundledCollector
+octop_un_collector_done:
   IfFileExists "$newDesktopLink" 0 octop_un_old_link
     WinShell::UninstShortcut "$newDesktopLink"
     Delete "$newDesktopLink"

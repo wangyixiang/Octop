@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { macPrivacyExtendInfo, writeMacPrivacyLocalizations } from "./mac-privacy-plist";
@@ -22,6 +22,7 @@ const artifactName = process.env.OCTOP_PLATFORM
   ? `Octop-desktop-${process.env.OCTOP_PLATFORM}-${productVersion}.\${ext}`
   : `Octop-desktop-\${os}-\${arch}-\${version}.\${ext}`;
 const productName = "Octop";
+const hasBundledCollector = existsSync(resolve(__dirname, "resources/collector/octop-collector.exe"));
 
 export default {
   extraMetadata: { version: electronVersion },
@@ -41,6 +42,7 @@ export default {
     // deb postinst sources this after files are unpacked. postrm inlines a copy
     // because dpkg deletes the install tree first.
     { from: "build/linux-desktop-shortcut.sh", to: "linux-desktop-shortcut.sh" },
+    ...(hasBundledCollector ? [{ from: "resources/collector", to: "collector" }] : []),
   ],
   files: ["out/**/*", "package.json"],
   directories: { output: "release", buildResources: "resources" },
