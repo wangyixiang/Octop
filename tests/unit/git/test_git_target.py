@@ -170,3 +170,93 @@ async def test_host_status_without_binary_reports_unavailable(tmp_path: Path) ->
     snapshot = await get_status(HostGitTarget(tmp_path, None))
     assert snapshot.is_repo is True
     assert snapshot.git_available is False
+
+
+def test_probe_timeout_does_not_reenter_communicate_and_uses_devnull(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+    import sys
+
+    from octop.infra.git import binary as git_binary
+
+    fake_exe = tmp_path / "git.exe"
+    fake_exe.write_bytes(b"stub")
+    monkeypatch.setattr("os.access", lambda _p, _m: True)
+
+    captured_kwargs: dict[str, object] = {}
+    communicate_calls = 0
+    killed = False
+    closed_streams = 0
+
+    class _Stream:
+        def close(self) -> None:
+            nonlocal closed_streams
+            closed_streams += 1
+
+    class _HangingProc:
+        pid = 99999
+        returncode = None
+        stdout = _Stream()
+        stderr = _Stream()
+
+        def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+            nonlocal communicate_calls
+            communicate_calls += 1
+            raise subprocess.TimeoutExpired(cmd=[str(fake_exe), "--version"], timeout=timeout or 5)
+
+        def kill(self) -> None:
+            nonlocal killed
+            killed = True
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 1
+
+    def _fake_popen(_cmd: list[str], **kwargs: object) -> _HangingProc:
+        captured_kwargs.update(kwargs)
+        return _HangingProc()
+
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen)
+    taskkill_called: list[list[str]] = []
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **_kw: taskkill_called.append(list(cmd)),
+    )
+
+    assert git_binary._probe(str(fake_exe), timeout=0.1) is None
+    assert captured_kwargs["stdin"] is subprocess.DEVNULL
+    if sys.platform == "win32":
+        assert captured_kwargs["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        assert taskkill_called and taskkill_called[0][:4] == ["taskkill", "/F", "/T", "/PID"]
+    assert communicate_calls == 1
+    assert killed is True
+    assert closed_streams == 2
+
+
+async def test_git_target_resolves_binary_off_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    from types import SimpleNamespace
+
+    from octop.api.routers import workspace_git
+    from octop.infra.git.binary import GitBinary
+
+    main_tid = threading.get_ident()
+    probe_tids: list[int] = []
+
+    def _fake_resolve(_preferred: str | None = None) -> GitBinary:
+        probe_tids.append(threading.get_ident())
+        return GitBinary(path="/fake/git", version=(2, 43, 0), source="config")
+
+    monkeypatch.setattr(workspace_git, "resolve_git_binary", _fake_resolve)
+    monkeypatch.setattr(workspace_git, "resolve_agent_workspace_dir", lambda _s, _a: tmp_path)
+    monkeypatch.setattr(workspace_git, "_configured_git", lambda _s: None)
+
+    row = SimpleNamespace(config_json="{}")
+    target = await workspace_git._git_target(
+        "agent-1", user=SimpleNamespace(), as_user=None, server=SimpleNamespace(), row=row
+    )
+    assert isinstance(target, HostGitTarget)
+    assert probe_tids and probe_tids[0] != main_tid

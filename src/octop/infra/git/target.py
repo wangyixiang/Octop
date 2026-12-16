@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from octop.infra.git.binary import GitBinary
+from octop.infra.git.binary import GitBinary, _windows_creationflags
 
 
 @runtime_checkable
@@ -48,19 +51,39 @@ class HostGitTarget:
             raise FileNotFoundError("git is not installed")
         env = dict(os.environ)
         env["GIT_TERMINAL_PROMPT"] = "0"
+        kwargs: dict[str, Any] = {
+            "cwd": str(self._ws_dir),
+            "stdin": asyncio.subprocess.DEVNULL,
+            "stdout": asyncio.subprocess.PIPE,
+            "stderr": asyncio.subprocess.PIPE,
+            "env": env,
+        }
+        if sys.platform == "win32":
+            kwargs["creationflags"] = _windows_creationflags()
         proc = await asyncio.create_subprocess_exec(
             self._binary.path,
             *args,
-            cwd=str(self._ws_dir),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
+            **kwargs,
         )
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except TimeoutError:
-            proc.kill()
-            await proc.wait()
+            if sys.platform == "win32" and proc.pid is not None:
+                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                    await asyncio.to_thread(
+                        subprocess.run,
+                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=_windows_creationflags(),
+                        timeout=3,
+                        check=False,
+                    )
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
             raise
         return proc.returncode or 0, stdout[:max_bytes], stderr[:max_bytes]
 
