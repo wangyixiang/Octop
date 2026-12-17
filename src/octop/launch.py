@@ -131,19 +131,50 @@ def _start_stdin_shutdown_watcher(
 
     stop_event = threading.Event()
 
-    def _watch() -> None:
-        while not stop_event.is_set():
-            try:
-                chunk = buf.read(1)
-            except (OSError, ValueError):
-                break
-            if chunk == b"":
-                break
-        if not stop_event.is_set():
-            with suppress(RuntimeError):
-                loop.call_soon_threadsafe(on_eof)
+    if sys.platform == "win32":
+        # Poll stdin without leaving a pending read; stdin_pipe_closed_windows
+        # documents the Windows UCRT deadlock a blocking read(1) would cause.
+        from octop.infra.utils.subprocess_io_win import stdin_pipe_closed_windows
 
-    threading.Thread(target=_watch, name="octop-stdin-shutdown", daemon=True).start()
+        try:
+            initially_closed = stdin_pipe_closed_windows(buf)
+        except (AttributeError, OSError, ValueError):
+            return None
+        if initially_closed is None:
+            return None
+
+        def _watch_windows() -> None:
+            closed = initially_closed
+            while not stop_event.is_set() and not closed:
+                stop_event.wait(0.25)
+                if stop_event.is_set():
+                    break
+                try:
+                    closed = stdin_pipe_closed_windows(buf) is not False
+                except (AttributeError, OSError, ValueError):
+                    closed = True
+            if not stop_event.is_set():
+                with suppress(RuntimeError):
+                    loop.call_soon_threadsafe(on_eof)
+
+        target = _watch_windows
+    else:
+
+        def _watch_posix() -> None:
+            while not stop_event.is_set():
+                try:
+                    chunk = buf.read(1)
+                except (OSError, ValueError):
+                    break
+                if chunk == b"":
+                    break
+            if not stop_event.is_set():
+                with suppress(RuntimeError):
+                    loop.call_soon_threadsafe(on_eof)
+
+        target = _watch_posix
+
+    threading.Thread(target=target, name="octop-stdin-shutdown", daemon=True).start()
     return stop_event
 
 

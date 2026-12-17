@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -211,3 +212,108 @@ async def test_stdin_shutdown_watcher_fires_only_on_eof(
         if w_fd2 != -1:
             os.close(w_fd2)
         r_file2.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only regression test")
+@pytest.mark.asyncio
+async def test_stdin_shutdown_watcher_leaves_no_pending_read_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Windows: watching stdin must not hold a pending read on the pipe.
+
+    A pending ReadFile on stdin blocks any later ucrtbase ``_fstat64(0)``
+    (e.g. the MinGW stdio init inside numpy's OpenBLAS DLL), which then waits
+    forever while its caller holds the loader lock inside ``LoadLibraryExW``.
+    """
+    import asyncio
+    import ctypes
+    import io
+    import os
+    import threading
+    import types
+
+    from octop import launch as launch_mod
+    from octop.infra.utils.subprocess_io_win import stdin_pipe_closed_windows
+
+    monkeypatch.setenv("OCTOP_SHELL_SHUTDOWN_STDIN", "1")
+    loop = asyncio.get_running_loop()
+    r_fd, w_fd = os.pipe()
+    r_file = os.fdopen(r_fd, "rb", buffering=0)
+    monkeypatch.setattr(
+        launch_mod.sys,
+        "stdin",
+        types.SimpleNamespace(closed=False, buffer=r_file),
+    )
+    fired = asyncio.Event()
+    stop_event = launch_mod._start_stdin_shutdown_watcher(loop, fired.set)  # noqa: SLF001
+    assert stop_event is not None
+    try:
+        await asyncio.sleep(0.05)
+        # UCRT _fstat64 and PeekNamedPipe from another thread must return
+        # immediately. A pending stdin read blocks both; os.fstat takes a
+        # different path and does not exercise the deadlock.
+        result: list[bool | None] = []
+        fstat_ok: list[bool] = []
+        done = threading.Event()
+        ucrt = ctypes.CDLL("ucrtbase.dll")
+        stat_buf = ctypes.create_string_buffer(256)
+        ucrt._fstat64.argtypes = [ctypes.c_int, ctypes.c_void_p]
+        ucrt._fstat64.restype = ctypes.c_int
+
+        def _probe() -> None:
+            fstat_ok.append(ucrt._fstat64(r_file.fileno(), ctypes.byref(stat_buf)) == 0)
+            result.append(stdin_pipe_closed_windows(r_file))
+            done.set()
+
+        threading.Thread(target=_probe, name="stdin-peek-probe", daemon=True).start()
+        assert done.wait(2.0), "stdin fstat/peek blocked behind a pending read"
+        assert fstat_ok == [True]
+        assert result == [False]
+
+        # Writing bytes before closing the write end must still trigger EOF
+        # once buffered bytes are drained (PeekNamedPipe alone returns True
+        # while buffered data remains).
+        os.write(w_fd, b"ping\n")
+        os.close(w_fd)
+        w_fd = -1
+        await asyncio.wait_for(fired.wait(), timeout=2.0)
+    finally:
+        stop_event.set()
+        if w_fd != -1:
+            os.close(w_fd)
+        r_file.close()
+
+    r_fd2, w_fd2 = os.pipe()
+    os.close(w_fd2)
+    r_file2 = os.fdopen(r_fd2, "rb", buffering=0)
+    monkeypatch.setattr(
+        launch_mod.sys,
+        "stdin",
+        types.SimpleNamespace(closed=False, buffer=r_file2),
+    )
+    fired2 = asyncio.Event()
+    stop_event2 = launch_mod._start_stdin_shutdown_watcher(loop, fired2.set)  # noqa: SLF001
+    assert stop_event2 is not None
+    try:
+        await asyncio.wait_for(fired2.wait(), timeout=2.0)
+    finally:
+        stop_event2.set()
+        r_file2.close()
+
+    reg_file = tmp_path / "stdin.txt"
+    reg_file.write_bytes(b"hello")
+    with reg_file.open("rb") as fh:
+        monkeypatch.setattr(
+            launch_mod.sys,
+            "stdin",
+            types.SimpleNamespace(closed=False, buffer=fh),
+        )
+        assert launch_mod._start_stdin_shutdown_watcher(loop, lambda: None) is None  # noqa: SLF001
+
+    monkeypatch.setattr(
+        launch_mod.sys,
+        "stdin",
+        types.SimpleNamespace(closed=False, buffer=io.BytesIO(b"")),
+    )
+    assert launch_mod._start_stdin_shutdown_watcher(loop, lambda: None) is None  # noqa: SLF001
