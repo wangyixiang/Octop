@@ -13,3 +13,4 @@ resources/dashboard
 # runtime is megabytes of CPython and site-packages, never committed.
 resources/portable/
 resources/collector/
+resources/default-env.json

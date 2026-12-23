@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -13,6 +14,59 @@ export interface SidecarLaunch {
   cwd: string;
 }
 
+/**
+ * Read optional build-time default environment variables (e.g. private market
+ * origins) from a bundled JSON object.
+ *
+ * Missing files are normal for public builds and return `{}`. Present files
+ * that cannot be parsed or contain non-object / non-string entries throw so
+ * broken private-market builds never silently fall back to public origins.
+ */
+export function readBundledDefaultEnv(filePath: string): Record<string, string> {
+  if (!existsSync(filePath)) return {};
+  const raw = readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`Invalid bundled default-env JSON at ${filePath}: ${detail}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`Invalid bundled default-env JSON at ${filePath}: top-level value must be an object`);
+  }
+  const out: Record<string, string> = {};
+  for (const [rawKey, rawVal] of Object.entries(parsed as Record<string, unknown>)) {
+    const key = rawKey.trim();
+    if (!key) {
+      throw new Error(`Invalid bundled default-env JSON at ${filePath}: empty environment variable key`);
+    }
+    if (typeof rawVal !== "string") {
+      throw new Error(
+        `Invalid bundled default-env JSON at ${filePath}: value for "${key}" must be a string`,
+      );
+    }
+    out[key] = rawVal;
+  }
+  return out;
+}
+
+function mergeNoProxy(existing: string | undefined, extra: string): string {
+  const seen = new Set<string>();
+  const items: string[] = [];
+  for (const source of [existing ?? "", extra]) {
+    for (const part of source.split(",")) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const lower = trimmed.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      items.push(trimmed);
+    }
+  }
+  return items.join(",");
+}
+
 /** Build the child env, pinning loopback + assigned port and never writing config. */
 export function buildSidecarEnv(
   base: NodeJS.ProcessEnv,
@@ -21,9 +75,57 @@ export function buildSidecarEnv(
     portableDir: string;
     port: number;
     bindHost: string;
+    bundledDefaults?: Readonly<Record<string, string>>;
+    platform?: NodeJS.Platform;
   },
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
+  const caseInsensitive = (options.platform ?? process.platform) === "win32";
+
+  if (options.bundledDefaults) {
+    const existingKeysByLower = new Map<string, string>();
+    for (const [k, v] of Object.entries(env)) {
+      if (v !== undefined) {
+        existingKeysByLower.set(k.toLowerCase(), k);
+      }
+    }
+
+    let extraNoProxy = "";
+    for (const [key, value] of Object.entries(options.bundledDefaults)) {
+      if (key.toLowerCase() === "no_proxy") {
+        extraNoProxy = mergeNoProxy(extraNoProxy, value);
+        continue;
+      }
+      const alreadySet = caseInsensitive
+        ? existingKeysByLower.has(key.toLowerCase())
+        : env[key] !== undefined;
+      if (!alreadySet) {
+        env[key] = value;
+        existingKeysByLower.set(key.toLowerCase(), key);
+      }
+    }
+
+    if (extraNoProxy) {
+      let existingNoProxy = "";
+      const noProxyKeys: string[] = [];
+      for (const [k, v] of Object.entries(env)) {
+        if (k.toLowerCase() === "no_proxy") {
+          noProxyKeys.push(k);
+          if (v) existingNoProxy = mergeNoProxy(existingNoProxy, v);
+        }
+      }
+      const merged = mergeNoProxy(existingNoProxy, extraNoProxy);
+      if (caseInsensitive) {
+        for (const k of noProxyKeys) {
+          delete env[k];
+        }
+        env.NO_PROXY = merged;
+      } else {
+        env.NO_PROXY = merged;
+        env.no_proxy = merged;
+      }
+    }
+  }
   env.OCTOP_HOME = options.octopHome;
   env.OCTOP_GREEN_PACKAGES = joinPortable(options.portableDir);
   env.OCTOP_BIND_HOST = options.bindHost;

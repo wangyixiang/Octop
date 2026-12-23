@@ -71,3 +71,17 @@
 - **位置**：`src/octop/infra/agents/builtin_skills/skill-manager/scripts/manage_skills.py:114-125,325,599`
 - **现象**：Agent 在对话中自主调用内置 `skill-manager` 搜索/安装技能时，脚本硬编码了 `skillhub.cn` 域名校验并尝试调用外部 `skillhub` CLI，未读取 `SKILL_MARKET_ORIGIN`。
 - **建议**：后续如需要在私有市场/离线 Windows Desktop 环境下支持 Agent 对话内自主装技能，需将该脚本改为直连 `SKILL_MARKET_ORIGIN` 的 HTTP API。
+
+
+## Windows Desktop 安装包制作相关记录
+
+### Windows Desktop 安装包内置默认配置（`default-env.json`）
+
+制作企业内部分发的 Windows Desktop 安装包时，可通过 `vcarbuild/build-windows-desktop.ps1 -DefaultEnvFile <json>`（参考模板 `vcarbuild/default-env.private-market.example.json`）把 `OCTOP_PORTAL_ORIGIN`、`OCTOP_MARKET_REMOTE_ORIGIN`、`SKILL_MARKET_ORIGIN`、`SKILLSET_ORIGIN` 及 `NO_PROXY` 打入 `resources/default-env.json`，安装后开箱即用。
+
+Desktop 端生效优先级（从高到低）：
+1. **Desktop Shell 固定键**（`OCTOP_HOME`、`OCTOP_PORT`、`OCTOP_DESKTOP_SHELL` 等，不可被覆盖）
+2. **`~/.octop/env`**（后端启动时 `apply_env_file` 覆盖进程环境变量；注意若旧机器 `~/.octop/env` 里手写过 `OCTOP_PORTAL_ORIGIN` 或 `NO_PROXY`，会整体覆盖对应键，请在其中保留内网市场域名）
+3. **宿主系统/用户环境变量**（包括显式设为空字符串，例如 `OCTOP_PORTAL_ORIGIN=""` 关闭远程目录）
+4. **安装包内置 `resources/default-env.json`**（其中 `NO_PROXY` 会与宿主已有值去重合并）
+5. **公网默认值**（`https://octop.cloud` / `https://download.octop.cloud` / `https://api.skillhub.cn`）

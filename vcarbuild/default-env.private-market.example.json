@@ -1,0 +1,7 @@
+{
+  "OCTOP_PORTAL_ORIGIN": "http://market.internal:9000",
+  "OCTOP_MARKET_REMOTE_ORIGIN": "http://market.internal:9000",
+  "SKILL_MARKET_ORIGIN": "http://market.internal:9000",
+  "SKILLSET_ORIGIN": "http://market.internal:9000",
+  "NO_PROXY": "127.0.0.1,localhost,market.internal"
+}

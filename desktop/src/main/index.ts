@@ -49,7 +49,7 @@ import {
 } from "./supervisor/runtime-extractor";
 import { compareVersions } from "./supervisor/version";
 import { sha256File } from "./supervisor/sha256";
-import { buildSidecarEnv } from "./supervisor/process-tree";
+import { buildSidecarEnv, readBundledDefaultEnv } from "./supervisor/process-tree";
 import { SidecarSupervisor } from "./supervisor/sidecar";
 import {
   contentTypeFor,
@@ -756,11 +756,19 @@ function errorDetail(detail?: string): string | undefined {
 async function startBackend(): Promise<boolean> {
   if (!backend) return false;
   const port = await reserveRandomPort();
+  let bundledDefaults: Record<string, string> = {};
+  const defaultEnvPath = join(resourcesRoot(), "default-env.json");
+  try {
+    bundledDefaults = readBundledDefaultEnv(defaultEnvPath);
+  } catch (err) {
+    desktopLog().error(err instanceof Error ? err.message : String(err));
+  }
   const env = buildSidecarEnv(process.env, {
     octopHome: backend.octopHome,
     portableDir: backend.portableDir,
     port,
     bindHost: "127.0.0.1",
+    bundledDefaults,
   });
   backendPort = port;
   const sidecar = new SidecarSupervisor({

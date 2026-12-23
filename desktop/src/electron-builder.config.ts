@@ -23,6 +23,7 @@ const artifactName = process.env.OCTOP_PLATFORM
   : `Octop-desktop-\${os}-\${arch}-\${version}.\${ext}`;
 const productName = "Octop";
 const hasBundledCollector = existsSync(resolve(__dirname, "resources/collector/octop-collector.exe"));
+const hasBundledDefaultEnv = existsSync(resolve(__dirname, "resources/default-env.json"));
 
 export default {
   extraMetadata: { version: electronVersion },
@@ -43,6 +44,7 @@ export default {
     // because dpkg deletes the install tree first.
     { from: "build/linux-desktop-shortcut.sh", to: "linux-desktop-shortcut.sh" },
     ...(hasBundledCollector ? [{ from: "resources/collector", to: "collector" }] : []),
+    ...(hasBundledDefaultEnv ? [{ from: "resources/default-env.json", to: "default-env.json" }] : []),
   ],
   files: ["out/**/*", "package.json"],
   directories: { output: "release", buildResources: "resources" },

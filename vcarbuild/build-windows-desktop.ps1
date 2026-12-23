@@ -7,11 +7,15 @@
     1. Build React dashboard -> src/octop/dashboard/
     2. Bootstrap portable CPython + assemble Octop-portable-windows-<arch>-<ver>.zip (via Git Bash)
     3. Stage zip + portable-version.json into desktop/src/resources/portable/
+       (Optionally stage -CollectorExeDir into desktop/src/resources/collector/ and
+        -DefaultEnvFile into desktop/src/resources/default-env.json as UTF-8 without BOM)
     4. Build Electron shell and package NSIS installer into desktop/src/release/
 
 .EXAMPLE
   .\vcarbuild\build-windows-desktop.ps1
   .\vcarbuild\build-windows-desktop.ps1 -SkipFrontend -SkipPortable
+  .\vcarbuild\build-windows-desktop.ps1 -DefaultEnvFile .\vcarbuild\default-env.private-market.json
+  .\vcarbuild\build-windows-desktop.ps1 -CollectorExeDir ..\octop-collector\dist\octop-collector -DefaultEnvFile .\vcarbuild\default-env.private-market.json
   .\vcarbuild\build-windows-desktop.ps1 -DirOnly
 #>
 
@@ -26,7 +30,8 @@ param(
     [switch]$DirOnly,
 
     [string]$GitBash = "",
-    [string]$CollectorExeDir = ""
+    [string]$CollectorExeDir = "",
+    [string]$DefaultEnvFile = ""
 )
 
 Set-StrictMode -Version Latest
@@ -261,6 +266,35 @@ if ($CollectorExeDir) {
     Write-Host "Staged octop-collector from $resolvedCollectorDir"
 }
 
+# 3c. Optionally stage bundled default-env.json (e.g. private market origins)
+$defaultEnvStageDest = Join-Path $RepoRoot "desktop\src\resources\default-env.json"
+if (Test-Path -LiteralPath $defaultEnvStageDest) {
+    Remove-Item -Force -LiteralPath $defaultEnvStageDest
+}
+if ($DefaultEnvFile) {
+    $resolvedDefaultEnv = (Resolve-Path -LiteralPath $DefaultEnvFile).Path
+    $parsedEnv = Get-Content -LiteralPath $resolvedDefaultEnv -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($null -eq $parsedEnv -or -not ($parsedEnv -is [System.Management.Automation.PSCustomObject])) {
+        throw "-DefaultEnvFile must contain a top-level JSON object of string key/value pairs: $resolvedDefaultEnv"
+    }
+    $normalizedEnv = [ordered]@{}
+    foreach ($prop in $parsedEnv.PSObject.Properties) {
+        $k = [string]$prop.Name
+        if ([string]::IsNullOrWhiteSpace($k)) {
+            throw "-DefaultEnvFile contains an empty environment variable key: $resolvedDefaultEnv"
+        }
+        if ($null -eq $prop.Value -or -not ($prop.Value -is [string])) {
+            $valType = if ($null -eq $prop.Value) { "null" } else { $prop.Value.GetType().Name }
+            throw "-DefaultEnvFile value for '$($k.Trim())' must be a string (got $valType): $resolvedDefaultEnv"
+        }
+        $normalizedEnv[$k.Trim()] = $prop.Value
+    }
+    Write-Step "Staging optional default-env.json into desktop/src/resources/default-env.json (UTF-8 no BOM)"
+    $normalizedJson = ($normalizedEnv | ConvertTo-Json -Depth 2) + "`n"
+    [System.IO.File]::WriteAllText($defaultEnvStageDest, $normalizedJson, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "Staged default-env.json from $resolvedDefaultEnv ($($normalizedEnv.Count) entries)"
+}
+
 # 4. Build Electron shell and NSIS installer
 Write-Step "Building Electron shell and packaging Windows installer"
 Push-Location (Join-Path $RepoRoot "desktop\src")
@@ -304,6 +338,9 @@ try {
         } else {
             Set-Item "Env:$k" $savedEnv[$k]
         }
+    }
+    if (Test-Path -LiteralPath $defaultEnvStageDest) {
+        Remove-Item -Force -LiteralPath $defaultEnvStageDest -ErrorAction SilentlyContinue
     }
     Pop-Location
 }
