@@ -661,7 +661,13 @@ function registerIpcHandlers(): void {
     event.returnValue = wsRelay?.endpoint ?? null;
   });
 
+  // Desktop update checks and self-updates are disabled by default.
+  const desktopUpdatesEnabled = process.env.OCTOP_DESKTOP_ENABLE_UPDATES === "1";
+
   ipcMain.handle(IPC_CHANNELS.checkForUpdates, async (): Promise<UpdateCheckResult> => {
+    if (!desktopUpdatesEnabled) {
+      return { status: "up-to-date", currentVersion: appVersion, latestVersion: appVersion, error: null };
+    }
     try {
       const { manifest, stableOnly } = await fetchUpdateManifest();
       const platform = platformAssetKey(process.platform, process.arch);
@@ -689,6 +695,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.installUpdate, async (event) => {
+    if (!desktopUpdatesEnabled) return;
     // The page already confirmed. Ignore every argument and re-select the
     // release here, so the renderer cannot name a package URL (§6.2).
     if (updateInFlight) return;

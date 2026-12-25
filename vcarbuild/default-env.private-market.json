@@ -1,0 +1,7 @@
+{
+  "OCTOP_PORTAL_ORIGIN": "https://vcaropmarket.vcarsystem.com",
+  "OCTOP_MARKET_REMOTE_ORIGIN": "https://vcaropmarket.vcarsystem.com",
+  "SKILL_MARKET_ORIGIN": "https://vcaropmarket.vcarsystem.com",
+  "SKILLSET_ORIGIN": "https://vcaropmarket.vcarsystem.com",
+  "NO_PROXY": "127.0.0.1,localhost"
+}
