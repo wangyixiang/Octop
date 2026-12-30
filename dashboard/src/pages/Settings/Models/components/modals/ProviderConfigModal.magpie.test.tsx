@@ -72,3 +72,32 @@ it("saves the fetched connection snapshot and keeps later edits dirty", async ()
   ]);
   expect(screen.getByRole("button", { name: "common.save" })).toBeEnabled();
 });
+
+it("hides local Magpie discovery notice and hint for remote Magpie-compatible gateways", () => {
+  render(
+    <App>
+      <ProviderConfigModal
+        provider={{
+          id: 2,
+          name: "VCARSYSTEM",
+          kind: "openai",
+          base_url: "https://vcarollmgw.vcarsystem.com/v1",
+          api_key: "sk-vcar",
+          integration: "magpie",
+          note: null,
+          enabled: true,
+          models: [{ id: "m1", name: "M1", enabled: true }],
+        }}
+        open
+        apiPrefix="/admin/providers"
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />
+    </App>,
+  );
+  expect(screen.queryByText("models.magpieDiscoveryTitle")).toBeNull();
+  expect(screen.queryByText("models.magpieAddressHint")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "models.magpieRefresh" }),
+  ).toBeInTheDocument();
+});

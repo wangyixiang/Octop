@@ -187,6 +187,7 @@ export const wizardApi = {
       api_key: string;
       base_url?: string;
       model_id: string;
+      extras?: Record<string, unknown>;
     },
     wizardToken: string,
   ) =>
@@ -198,6 +199,33 @@ export const wizardApi = {
         headers: bearer(wizardToken),
       },
     ),
+
+  fetchProviderModels: (
+    body: {
+      name?: string;
+      type: string;
+      api_key: string;
+      base_url?: string;
+      extras?: Record<string, unknown>;
+    },
+    wizardToken: string,
+  ) =>
+    request<{
+      ok: boolean;
+      models?: Array<{
+        id: string;
+        name?: string;
+        input?: string[];
+        reasoning?: boolean;
+        context_window?: number;
+        max_tokens?: number;
+      }>;
+      error?: string;
+    }>("/setup/fetch-models", {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: bearer(wizardToken),
+    }),
 };
 
 /**

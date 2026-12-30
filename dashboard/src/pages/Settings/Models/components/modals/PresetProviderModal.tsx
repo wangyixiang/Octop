@@ -61,8 +61,8 @@ export function PresetProviderModal({
   const [draftModels, setDraftModels] = useState<ProviderModel[]>([]);
   const [form] = Form.useForm<PresetForm>();
   const isCodexOAuth = preset.auth_method === "codex_oauth";
-  const isMagpie =
-    preset.id === MAGPIE_PRESET_ID || preset.integration === "magpie";
+  const isLocalMagpiePreset = preset.id === MAGPIE_PRESET_ID;
+  const isMagpie = isLocalMagpiePreset || preset.integration === "magpie";
   const baseUrlValue = Form.useWatch("base_url", form) as string | undefined;
   const embeddingLane =
     preset.purpose === "embedding" || preset.provider_variant === "embedding";
@@ -395,7 +395,10 @@ export function PresetProviderModal({
       ) : (
         <>
           <SetupDrawerSteps current={setupStep} />
-          {isMagpie ? <MagpieServerNotice /> : null}
+          {isMagpie &&
+          isMagpieDefaultBaseUrl(baseUrlValue ?? preset.base_url) ? (
+            <MagpieServerNotice />
+          ) : null}
           <Form form={form} layout="vertical">
             <Form.Item
               name="name"
@@ -421,7 +424,7 @@ export function PresetProviderModal({
               name="base_url"
               label="Base URL"
               extra={
-                isMagpie
+                isLocalMagpiePreset
                   ? t("models.magpieAddressHint")
                   : t("models.baseUrlExtra")
               }
@@ -433,7 +436,7 @@ export function PresetProviderModal({
               name="api_key"
               label="API Key"
               extra={
-                isMagpie && !isMagpieDefaultBaseUrl(baseUrlValue)
+                isLocalMagpiePreset && !isMagpieDefaultBaseUrl(baseUrlValue)
                   ? t("models.magpieRemoteKey")
                   : undefined
               }

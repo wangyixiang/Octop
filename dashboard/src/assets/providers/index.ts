@@ -26,6 +26,7 @@ import googleLogo from "./google.svg";
 import yuanbaoLogo from "../channels/yuanbao.svg";
 import iflytekLogo from "./iflytek.svg";
 import magpieLogo from "./magpie.svg";
+import vcarsystemLogo from "./vcarsystem.png";
 
 export const PROVIDER_LOGOS: Record<string, string> = {
   openai: openaiLogo,
@@ -57,6 +58,7 @@ export const PROVIDER_LOGOS: Record<string, string> = {
   iflytek: iflytekLogo,
   "iflytek-astron": iflytekLogo,
   magpie: magpieLogo,
+  vcarsystem: vcarsystemLogo,
   // Same mark as the Yuanbao channel: one product, search and IM.
   yuanbao: yuanbaoLogo,
 };
@@ -107,6 +109,7 @@ export const PROVIDER_DOCS: Record<string, string> = {
   "iflytek-astron": "https://xinghuo.xfyun.com/",
   "iflytek-astron-token-plan": "https://xinghuo.xfyun.com/",
   magpie: "http://127.0.0.1:3425",
+  vcarsystem: "https://vcarollmgw.vcarsystem.com",
   openrouter: "https://openrouter.ai/docs/quickstart",
   mimo: "https://platform.xiaomimimo.com/",
   minimax: "https://platform.minimaxi.com/",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 
@@ -342,6 +343,24 @@ def load_provider_presets() -> list[dict[str, Any]]:
         from octop.infra.agents.providers.magpie import magpie_preset
 
         out.insert(0, magpie_preset())
+    if not any(p.get("id") == "vcarsystem" for p in out):
+        vcar_base_url = (
+            os.environ.get("OCTOP_VCAR_BASE_URL", "").strip()
+            or "https://vcarollmgw.vcarsystem.com/v1"
+        )
+        out.insert(
+            0,
+            {
+                "id": "vcarsystem",
+                "name": "VCARSYSTEM",
+                "base_url": vcar_base_url,
+                "protocol": "openai",
+                "api_key_prefix": "",
+                "integration": "magpie",
+                "models": [],
+                "logo_id": "vcarsystem",
+            },
+        )
     if not any(p.get("purpose") == "embedding" and p.get("id") != "onnx" for p in out):
         out.extend(_embedding_cloud_presets())
     for preset in out:

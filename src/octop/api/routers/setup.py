@@ -13,7 +13,11 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import get_server, require_database, resolve_user_from_token, sign_token
 from octop.infra.agents.providers.presets import load_provider_presets
-from octop.infra.agents.providers.probe import make_probe_provider_row, probe_provider_row
+from octop.infra.agents.providers.probe import (
+    fetch_openai_compatible_models,
+    make_probe_provider_row,
+    probe_provider_row,
+)
 from octop.infra.desktop import desktop_shell_enabled
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.setup import password_file as _wizard
@@ -82,6 +86,15 @@ class ProviderTestBody(BaseModel):
     api_key: str = ""
     base_url: str | None = None
     model_id: str = Field(min_length=1)
+    extras: dict[str, Any] | None = None
+
+
+class ProviderFetchModelsDraftBody(BaseModel):
+    name: str = ""
+    type: str = "openai"
+    api_key: str = ""
+    base_url: str | None = None
+    extras: dict[str, Any] | None = None
 
 
 class DatabaseSetupBody(BaseModel):
@@ -526,8 +539,32 @@ async def test_provider_draft(
         api_key=body.api_key or None,
         base_url=body.base_url,
         model_id=body.model_id,
+        extra_json=json.dumps(body.extras) if body.extras else None,
     )
     return await probe_provider_row(row, locale=resolve_request_locale(request))
+
+
+@router.post("/setup/fetch-models", summary="List models from an OpenAI-compatible wizard draft")
+async def fetch_provider_models_draft(
+    body: ProviderFetchModelsDraftBody,
+    request: Request,
+    server: Any = Depends(get_server),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Fetch remote model catalog for an unsaved OpenAI-compatible wizard draft."""
+    _enforce_wizard_token_phase(request, server)
+    _authorize_setup_provider_test(authorization, server)
+    if body.type != "openai":
+        return {"ok": False, "error": "fetch models is only supported for openai-compatible providers"}
+    if not body.api_key.strip():
+        return {"ok": False, "error": "api_key is required"}
+    return await fetch_openai_compatible_models(
+        base_url=(body.base_url or "").strip() or None,
+        api_key=body.api_key.strip(),
+        locale=resolve_request_locale(request),
+        provider_name=body.name.strip() or None,
+        extra=body.extras,
+    )
 
 
 @router.post("/setup/finish", summary="Finish setup wizard")

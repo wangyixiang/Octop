@@ -46,6 +46,7 @@ import {
   isOnnxProviderRow,
 } from "../../presetUtils";
 import {
+  isMagpieDefaultBaseUrl,
   isMagpieProvider,
   magpieIntegrationExtra,
   magpieRefreshBody,
@@ -129,6 +130,7 @@ export function ProviderConfigModal({
   const isOllama = looksLikeOllamaProvider(provider);
   const isOnnx = isOnnxProviderRow(provider);
   const isMagpie = isMagpieProvider(provider);
+  const baseUrlValue = Form.useWatch("base_url", form) as string | undefined;
   const [downloadedIds, setDownloadedIds] = useState<string[]>([]);
   const [downloadingIds, setDownloadingIds] = useState<string[]>([]);
   const [onnxSizeById, setOnnxSizeById] = useState<Record<string, number>>({});
@@ -1209,7 +1211,9 @@ export function ProviderConfigModal({
         </div>
       }
     >
-      {isMagpie ? <MagpieServerNotice /> : null}
+      {isMagpie && isMagpieDefaultBaseUrl(baseUrlValue ?? provider.base_url) ? (
+        <MagpieServerNotice />
+      ) : null}
       {isCodexOAuth && open && (
         <div style={{ marginBottom: 16 }}>
           <CodexOAuthConnect
@@ -1247,7 +1251,8 @@ export function ProviderConfigModal({
               name="base_url"
               label="Base URL"
               extra={
-                isMagpie
+                isMagpie &&
+                isMagpieDefaultBaseUrl(baseUrlValue ?? provider.base_url)
                   ? t("models.magpieAddressHint")
                   : t("models.baseUrlExtra")
               }

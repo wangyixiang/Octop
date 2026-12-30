@@ -31,7 +31,8 @@ param(
 
     [string]$GitBash = "",
     [string]$CollectorExeDir = "",
-    [string]$DefaultEnvFile = ""
+    [string]$DefaultEnvFile = "",
+    [string]$BuildTag = ""
 )
 
 Set-StrictMode -Version Latest
@@ -106,7 +107,70 @@ if (-not $verMatch) {
     throw "Could not read version from $pyprojectPath"
 }
 $Version = $verMatch.Matches[0].Groups[1].Value
-Write-Host "Version  : $Version"
+if (-not $BuildTag) {
+    $buildVersionFile = Join-Path $PSScriptRoot "BUILD_VERSION"
+    if (Test-Path -LiteralPath $buildVersionFile) {
+        $BuildTag = ((Get-Content -LiteralPath $buildVersionFile -Encoding UTF8) | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -First 1)
+    }
+}
+if ($BuildTag -and ($BuildTag -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]*$')) {
+    throw "Invalid BuildTag '$BuildTag': use letters, digits, dots, or hyphens (e.g. vc.8)."
+}
+$DisplayVersion = if ($BuildTag) { "$Version-$BuildTag" } else { $Version }
+Write-Host "Version  : $Version$(if ($BuildTag) { " (display: $DisplayVersion)" })"
+
+# Optional brand asset overlay from vcarbuild/assets/ (restored in finally so upstream files stay clean)
+$brandOverlayBackup = Join-Path ([System.IO.Path]::GetTempPath()) ("octop-brand-backup-" + [guid]::NewGuid().ToString("N"))
+$brandOverlayFiles = @()
+function Restore-BrandAssets {
+    foreach ($entry in $script:brandOverlayFiles) {
+        if (Test-Path -LiteralPath $entry.Backup) {
+            Copy-Item -Force -LiteralPath $entry.Backup -Destination $entry.Dest
+        }
+    }
+    if (Test-Path -LiteralPath $script:brandOverlayBackup) {
+        Remove-Item -Recurse -Force -LiteralPath $script:brandOverlayBackup -ErrorAction SilentlyContinue
+    }
+}
+
+try {
+$brandAssetsDir = Join-Path $PSScriptRoot "assets"
+if (Test-Path -LiteralPath $brandAssetsDir) {
+    $brandMap = @(
+        @{ Name = "logo_horizontal_dark.png";  Dests = @("dashboard\public\logo_horizontal_dark.png", "desktop\src\renderer\src\assets\logo_horizontal_dark.png") }
+        @{ Name = "logo_horizontal_white.png"; Dests = @("dashboard\public\logo_horizontal_white.png", "desktop\src\renderer\src\assets\logo_horizontal_white.png") }
+        @{ Name = "octop-mascot-empty.png";    Dests = @("dashboard\public\octop-mascot-empty.png") }
+        @{ Name = "octop-mascot-peek.webp";    Dests = @("dashboard\public\octop-mascot-peek.webp") }
+        @{ Name = "octop-mascot-type.webp";    Dests = @("dashboard\public\octop-mascot-type.webp") }
+    )
+    if ($SkipFrontend) {
+        $brandMap += @(
+            @{ Name = "logo_horizontal_dark.png";  Dests = @("src\octop\dashboard\logo_horizontal_dark.png") }
+            @{ Name = "logo_horizontal_white.png"; Dests = @("src\octop\dashboard\logo_horizontal_white.png") }
+            @{ Name = "octop-mascot-empty.png";    Dests = @("src\octop\dashboard\octop-mascot-empty.png") }
+            @{ Name = "octop-mascot-peek.webp";    Dests = @("src\octop\dashboard\octop-mascot-peek.webp") }
+            @{ Name = "octop-mascot-type.webp";    Dests = @("src\octop\dashboard\octop-mascot-type.webp") }
+        )
+    }
+    New-Item -ItemType Directory -Force -Path $brandOverlayBackup | Out-Null
+    $overlayIdx = 0
+    foreach ($item in $brandMap) {
+        $srcFile = Join-Path $brandAssetsDir $item.Name
+        if (-not (Test-Path -LiteralPath $srcFile)) { continue }
+        foreach ($relDest in $item.Dests) {
+            $destFile = Join-Path $RepoRoot $relDest
+            if (Test-Path -LiteralPath $destFile) {
+                $bakFile = Join-Path $brandOverlayBackup ("bak-" + ($overlayIdx++) + "-" + $item.Name)
+                Copy-Item -Force -LiteralPath $destFile -Destination $bakFile
+                $brandOverlayFiles += @{ Backup = $bakFile; Dest = $destFile }
+                Copy-Item -Force -LiteralPath $srcFile -Destination $destFile
+            }
+        }
+    }
+    if ($brandOverlayFiles.Count -gt 0) {
+        Write-Host "Brand    : overlaid $($brandOverlayFiles.Count) asset(s) from $brandAssetsDir"
+    }
+}
 
 # 1. Build frontend Dashboard
 $dashboardIndex = Join-Path $RepoRoot "src\octop\dashboard\index.html"
@@ -244,7 +308,11 @@ New-Item -ItemType Directory -Force $stageDest | Out-Null
 Copy-Item -LiteralPath $zipPath -Destination $stageDest
 
 $sha256 = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-$manifest = (@{ version = $Version; sha256 = $sha256 } | ConvertTo-Json -Compress) + "`n"
+$manifestObj = [ordered]@{ version = $Version; sha256 = $sha256 }
+if ($BuildTag) {
+    $manifestObj["buildTag"] = $BuildTag
+}
+$manifest = ($manifestObj | ConvertTo-Json -Compress) + "`n"
 $manifestPath = Join-Path $stageDest "portable-version.json"
 [System.IO.File]::WriteAllText($manifestPath, $manifest, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "Staged $(Split-Path -Leaf $zipPath) (SHA-256: $sha256)"
@@ -349,6 +417,14 @@ Write-Step "Done"
 if ($DirOnly) {
     Write-Host "Unpacked output: $(Join-Path $RepoRoot 'desktop\src\release')" -ForegroundColor Green
 } else {
-    $exePath = Join-Path $RepoRoot "desktop\src\release\Octop-desktop-$Plat-$Version.exe"
+    $rawExePath = Join-Path $RepoRoot "desktop\src\release\Octop-desktop-$Plat-$Version.exe"
+    $exePath = $rawExePath
+    if ($BuildTag -and (Test-Path -LiteralPath $rawExePath)) {
+        $exePath = Join-Path $RepoRoot "desktop\src\release\Octop-desktop-$Plat-$DisplayVersion.exe"
+        Move-Item -Force -LiteralPath $rawExePath -Destination $exePath
+    }
     Write-Host "Installer: $exePath" -ForegroundColor Green
+}
+} finally {
+    Restore-BrandAssets
 }

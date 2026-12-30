@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import yuanbaoIcon from "../channels/yuanbao.svg";
 import iflytekIcon from "./iflytek.svg";
 import magpieIcon from "./magpie.svg";
+import vcarsystemIcon from "./vcarsystem.png";
 import { getProviderLogo } from "./index";
 
 describe("getProviderLogo", () => {
@@ -15,5 +16,6 @@ describe("getProviderLogo", () => {
     expect(getProviderLogo("iflytek-astron")).toBe(iflytekIcon);
     expect(getProviderLogo("iflytek-astron-token-plan")).toBe(iflytekIcon);
     expect(getProviderLogo("magpie")).toBe(magpieIcon);
+    expect(getProviderLogo("vcarsystem")).toBe(vcarsystemIcon);
   });
 });

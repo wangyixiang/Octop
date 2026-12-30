@@ -125,6 +125,7 @@ const ERROR_PATH = join(__dirname, "../renderer/error.html");
 interface PortableManifestFile {
   version: string;
   sha256: string;
+  buildTag?: string;
 }
 
 let supervisor: SidecarSupervisor | null = null;
@@ -134,6 +135,8 @@ let settingsStore: ClientSettingsStore;
 let deviceSession: DeviceSessionClient | null = null;
 // Resolved after `whenReady` — `app.getVersion()` must not run at module load.
 let appVersion = "";
+// Includes optional enterprise buildTag from portable-version.json for UI/logs.
+let displayVersion = "";
 // §6.3 step 1: once an install is under way the proxy answers 503 so no new API
 // request is admitted while Python shuts down.
 let apiAdmissionClosed = false;
@@ -201,11 +204,12 @@ function portableZipPath(): string {
   return join(resourcesRoot(), "portable", portableZipName(portablePlatformTag(), appVersion));
 }
 
-async function readBundledPortable(): Promise<BundledPortable> {
+async function readBundledPortable(): Promise<BundledPortable & { buildTag?: string }> {
   const manifest = JSON.parse(
     await fs.readFile(join(resourcesRoot(), "portable", "portable-version.json"), "utf8"),
   ) as PortableManifestFile;
-  return { version: manifest.version, sha256: manifest.sha256 };
+  const buildTag = typeof manifest.buildTag === "string" ? manifest.buildTag.trim() : "";
+  return { version: manifest.version, sha256: manifest.sha256, ...(buildTag ? { buildTag } : {}) };
 }
 
 async function readLocalRuntime(octopHome: string): Promise<LocalRuntime> {
@@ -666,7 +670,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.checkForUpdates, async (): Promise<UpdateCheckResult> => {
     if (!desktopUpdatesEnabled) {
-      return { status: "up-to-date", currentVersion: appVersion, latestVersion: appVersion, error: null };
+      return { status: "up-to-date", currentVersion: displayVersion, latestVersion: displayVersion, error: null };
     }
     try {
       const { manifest, stableOnly } = await fetchUpdateManifest();
@@ -1011,7 +1015,7 @@ function runWindowsMenuCommand(win: BrowserWindow, command: WindowsMenuCommandId
       win.setFullScreen(!win.isFullScreen());
       return;
     case "about":
-      showAboutDialog(appVersion);
+      showAboutDialog(displayVersion);
       return;
   }
 }
@@ -1132,8 +1136,10 @@ async function boot(): Promise<void> {
   // Resolve the same home for the startup image and the sidecar. GUI apps
   // on macOS and Linux may only receive OCTOP_HOME from the login shell.
   const loginEnv = process.platform === "win32" ? Promise.resolve({}) : readLoginShellEnv(process.env.SHELL);
+  const bundledMeta = await readBundledPortable().catch(() => null);
   appVersion = await resolveProductVersion();
-  installWindowsAppMenu(appVersion);
+  displayVersion = bundledMeta?.buildTag ? `${appVersion}-${bundledMeta.buildTag}` : appVersion;
+  installWindowsAppMenu(displayVersion);
 
   settingsStore = new ClientSettingsStore(defaultClientSettingsPath(app.getPath("userData")));
   const settings = settingsStore.load();
@@ -1153,7 +1159,7 @@ async function boot(): Promise<void> {
     branding,
     splashFile: SPLASH_PATH,
     errorFile: ERROR_PATH,
-    version: appVersion,
+    version: displayVersion,
     // Same preload as the Dashboard: this window loads that page next, and a
     // BrowserWindow cannot swap its preload.
     preload: PRELOAD_PATH,
@@ -1162,7 +1168,7 @@ async function boot(): Promise<void> {
   watchLinuxCaptionState(early.browserWindow);
 
   installDesktopLog(octopHome);
-  desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
+  desktopLog().info(`desktop ${displayVersion} home=${octopHome}`);
   await installSystemTray();
   // The backend marks computer use turns under <home>/run; show the takeover overlay.
   startComputerUseOverlay(octopHome, "Octop");

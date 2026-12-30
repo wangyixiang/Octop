@@ -17,7 +17,7 @@ import {
 } from "antd";
 import { message } from "@/utils/antdMessage";
 
-import { Plus, Trash2, Zap } from "lucide-react";
+import { Plus, RefreshCw, Trash2, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
 import { request } from "../../../api/request";
@@ -67,6 +67,7 @@ interface ProviderPreset {
   provider_group_name?: string;
   provider_variant?: string;
   logo_id?: string;
+  integration?: string;
 }
 
 type PresetDisplayItem =
@@ -176,6 +177,7 @@ export default function ModelStep({ onBack, onSkip, onContinue }: Props) {
   >([]);
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
+  const [fetchingModels, setFetchingModels] = useState(false);
   const [testPassed, setTestPassed] = useState(false);
   const [variantGroup, setVariantGroup] = useState<PresetGroup | null>(null);
   const apiKeySectionRef = useRef<HTMLDivElement>(null);
@@ -243,6 +245,8 @@ export default function ModelStep({ onBack, onSkip, onContinue }: Props) {
     () => presets.find((p) => p.id === selectedPresetId) ?? presets[0],
     [presets, selectedPresetId],
   );
+  const activePresetIdRef = useRef<string | undefined>(undefined);
+  activePresetIdRef.current = preset?.id;
 
   const { featuredDisplayItems, moreDisplayItems } = useMemo(() => {
     const { featured, more } = buildWizardPresetDisplay(presets);
@@ -277,7 +281,7 @@ export default function ModelStep({ onBack, onSkip, onContinue }: Props) {
 
   const handleSelectAll = () => {
     if (!preset) return;
-    const modelIds = preset.models.map((m) => m.id);
+    const modelIds = [...preset.models, ...extraPresetModels].map((m) => m.id);
     setSelectedModelIds(modelIds);
     presetForm.setFieldsValue({ selectedModels: modelIds });
     resetTest();
@@ -385,6 +389,9 @@ export default function ModelStep({ onBack, onSkip, onContinue }: Props) {
         api_key: apiKey || (isOllama ? "ollama" : ""),
         base_url: baseUrl,
         models: modelEntries,
+        ...(preset.integration
+          ? { extras: { integration: preset.integration } }
+          : {}),
       },
     };
   };
@@ -527,6 +534,7 @@ export default function ModelStep({ onBack, onSkip, onContinue }: Props) {
           api_key: draft.api_key,
           base_url: draft.base_url,
           model_id: draft.models[0].id,
+          ...(draft.extras ? { extras: draft.extras } : {}),
         },
         probeToken,
       );
@@ -595,6 +603,72 @@ export default function ModelStep({ onBack, onSkip, onContinue }: Props) {
       </Space>
     </div>
   );
+
+  const handleFetchPresetModels = async () => {
+    if (!preset) return;
+    const targetPresetId = preset.id;
+    const probeToken = await resolveSetupProbeToken();
+    if (!probeToken) {
+      message.error(t("wizard.sessionExpired"));
+      return;
+    }
+    const values = presetForm.getFieldsValue(true);
+    const apiKey = String(values.api_key ?? "").trim();
+    if (!apiKey) {
+      message.warning(t("models.pleaseEnterApiKey"));
+      presetForm.scrollToField("api_key");
+      return;
+    }
+    setFetchingModels(true);
+    try {
+      const res = await wizardApi.fetchProviderModels(
+        {
+          name: String(values.name ?? "").trim() || preset.name,
+          type: preset.protocol,
+          api_key: apiKey,
+          base_url: String(values.base_url ?? "").trim() || preset.base_url,
+          ...(preset.integration
+            ? { extras: { integration: preset.integration } }
+            : {}),
+        },
+        probeToken,
+      );
+      if (activePresetIdRef.current !== targetPresetId) return;
+      if (!res.ok) {
+        message.error(
+          t("models.fetchModelsFailed", { error: res.error || "unknown" }),
+        );
+        return;
+      }
+      const fetched = (res.models ?? []).map((m) => ({
+        id: m.id,
+        name: m.name || m.id,
+        input: m.input && m.input.length > 0 ? m.input : ["text"],
+        ...(m.context_window != null ? { context_window: m.context_window } : {}),
+        ...(m.max_tokens != null ? { max_tokens: m.max_tokens } : {}),
+        ...(m.reasoning ? { reasoning: true } : {}),
+      }));
+      if (fetched.length === 0) {
+        message.warning(t("models.noModels"));
+        return;
+      }
+      setExtraPresetModels(fetched);
+      const nextSelected = fetched.map((m) => m.id);
+      setSelectedModelIds(nextSelected);
+      presetForm.setFieldsValue({ selectedModels: nextSelected });
+      resetTest();
+      message.success(t("models.fetchModelsMerged", { count: fetched.length }));
+    } catch (err) {
+      if (activePresetIdRef.current !== targetPresetId) return;
+      message.error(
+        t("models.fetchModelsFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    } finally {
+      setFetchingModels(false);
+    }
+  };
 
   const handleAddPresetModel = async () => {
     const values = await modelForm.validateFields();
@@ -1059,15 +1133,27 @@ export default function ModelStep({ onBack, onSkip, onContinue }: Props) {
             </Checkbox.Group>
           </div>
 
-          <Button
-            type="dashed"
-            block
-            icon={<Plus size={14} />}
-            onClick={() => setAddingPresetModel(true)}
-            style={{ display: addingPresetModel ? "none" : undefined }}
-          >
-            {t("models.addModel")}
-          </Button>
+          <Space style={{ width: "100%" }} direction="vertical" size={8}>
+            {preset.protocol === "openai" && preset.models.length === 0 && (
+              <Button
+                block
+                icon={<RefreshCw size={14} />}
+                loading={fetchingModels}
+                onClick={() => void handleFetchPresetModels()}
+              >
+                {t("models.fetchModels")}
+              </Button>
+            )}
+            <Button
+              type="dashed"
+              block
+              icon={<Plus size={14} />}
+              onClick={() => setAddingPresetModel(true)}
+              style={{ display: addingPresetModel ? "none" : undefined }}
+            >
+              {t("models.addModel")}
+            </Button>
+          </Space>
         </Form>
         {addingPresetModel &&
           renderAddModelForm(

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from octop.infra.agents.providers.presets import load_provider_presets
 
 
@@ -122,6 +124,14 @@ def test_load_provider_presets_integration() -> None:
     assert magpie["integration"] == "magpie"
     assert magpie["default_api_key"] == "magpie-octop"
 
+    vcarsystem = next(p for p in presets if p["id"] == "vcarsystem")
+    assert vcarsystem["name"] == "VCARSYSTEM"
+    assert vcarsystem["base_url"] == "https://vcarollmgw.vcarsystem.com/v1"
+    assert vcarsystem["protocol"] == "openai"
+    assert vcarsystem["models"] == []
+    assert vcarsystem["integration"] == "magpie"
+    assert vcarsystem["logo_id"] == "vcarsystem"
+
     go_ant = next(p for p in presets if p["id"] == "opencode-go-anthropic")
     assert go_ant["base_url"] == "https://opencode.ai/zen/go"
 
@@ -147,3 +157,9 @@ def test_embedding_cloud_presets_present() -> None:
     dash_ids = {m["id"] for m in dashscope["models"]}
     assert "qwen3.7-text-embedding" in dash_ids
     assert "text-embedding-v4" in dash_ids
+
+
+def test_vcarsystem_preset_base_url_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OCTOP_VCAR_BASE_URL", " https://staging.vcarsystem.com/v1 ")
+    vcarsystem = next(p for p in load_provider_presets() if p["id"] == "vcarsystem")
+    assert vcarsystem["base_url"] == "https://staging.vcarsystem.com/v1"
